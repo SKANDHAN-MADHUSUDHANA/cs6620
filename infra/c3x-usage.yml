@@ -1,0 +1,20 @@
+version: 0.1
+resource_usage:
+  aws_dynamodb_table.ScansTable:
+    monthly_write_request_units: 50000
+    monthly_read_request_units: 200000
+    storage_gb: 1
+  aws_s3_bucket.ReportsBucket:
+    standard_storage_gb: 5
+    monthly_tier_1_requests: 5000
+    monthly_tier_2_requests: 20000
+  aws_ecr_repository.PlatformRepo:
+    monthly_storage_gb: 0.2
+  aws_apigatewayv2_api.HttpApi:
+    monthly_requests: 20000
+  aws_lb.Alb:
+    monthly_lcu_hours: 73
+  aws_cloudwatch_log_group.LogGroup:
+    monthly_data_ingested_gb: 1
+    monthly_data_stored_gb: 0.5
+    monthly_data_scanned_gb: 0.5
