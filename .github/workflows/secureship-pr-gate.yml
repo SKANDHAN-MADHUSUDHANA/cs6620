@@ -20,16 +20,16 @@ jobs:
       - name: Scan with SecureShip
         env:
           API_URL: ${{ secrets.SECURESHIP_API_URL }}
+          API_KEY: ${{ secrets.SECURESHIP_API_KEY }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           python3 - <<'PY'
-          import json, os, sys, urllib.request
+          import json, os, sys, urllib.request, urllib.error
           files = [f.strip() for f in open('changed.txt') if f.strip()]
           if not files:
               print('No JavaScript files changed. Passing.')
               sys.exit(0)
           body = {
-              'projectId': 'demo',
               'repo': os.environ['GITHUB_REPOSITORY'],
               'pr': os.environ.get('PR_NUMBER', ''),
               'commit': os.environ['GITHUB_SHA'],
@@ -38,11 +38,16 @@ jobs:
           req = urllib.request.Request(
               os.environ['API_URL'].rstrip('/') + '/scan/pr',
               data=json.dumps(body).encode(),
-              headers={'Content-Type': 'application/json'})
-          res = json.load(urllib.request.urlopen(req, timeout=25))
+              headers={'Content-Type': 'application/json', 'X-Api-Key': os.environ.get('API_KEY', '')})
+          try:
+              res = json.load(urllib.request.urlopen(req, timeout=25))
+          except urllib.error.HTTPError as e:
+              print(f'SecureShip API returned {e.code}: {e.read().decode()}')
+              sys.exit(1)
           s = res['summary']
           lines = [
               f"## SecureShip SAST: {'PASSED' if res['passed'] else 'FAILED'}",
+              f"Project: {res['projectId']}",
               f"HIGH {s['high']} | MEDIUM {s['medium']} | LOW {s['low']} across {s['files']} file(s)",
               f"Report saved to S3: `{res['reportKey']}`",
               '',
