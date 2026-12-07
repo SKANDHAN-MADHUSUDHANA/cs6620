@@ -15,28 +15,36 @@ jobs:
       - name: Collect changed JavaScript files
         run: |
           git diff --name-only --diff-filter=AM origin/${{ github.base_ref }}...HEAD -- '*.js' '*.mjs' '*.cjs' '*.ts' > changed.txt || true
+          git diff --name-only --diff-filter=D origin/${{ github.base_ref }}...HEAD -- '*.js' '*.mjs' '*.cjs' '*.ts' > deleted.txt || true
+          # The ignore list always comes from the base branch, so a PR cannot ignore its own files
+          git show origin/${{ github.base_ref }}:.secureshipignore > ignore.txt 2>/dev/null || true
           echo "Changed files:"; cat changed.txt
+          echo "Deleted files:"; cat deleted.txt
 
       - name: Scan with SecureShip
         env:
-          API_URL: ${{ secrets.SECURESHIP_API_URL }}
+          API_URL: ${{ vars.SECURESHIP_API_URL }}
           API_KEY: ${{ secrets.SECURESHIP_API_KEY }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           python3 - <<'PY'
           import json, os, sys, urllib.request, urllib.error
-          files = [f.strip() for f in open('changed.txt') if f.strip()]
-          if not files:
+          lines = lambda path: [l.strip() for l in open(path) if l.strip()]
+          files, deleted = lines('changed.txt'), lines('deleted.txt')
+          if not files and not deleted:
               print('No JavaScript files changed. Passing.')
               sys.exit(0)
+          api = os.environ['API_URL'].rstrip('/')
           body = {
               'repo': os.environ['GITHUB_REPOSITORY'],
               'pr': os.environ.get('PR_NUMBER', ''),
               'commit': os.environ['GITHUB_SHA'],
               'files': [{'filename': f, 'code': open(f, encoding='utf-8', errors='ignore').read()} for f in files],
+              'deletedFiles': deleted,
+              'ignore': [l.rstrip('\n') for l in open('ignore.txt')],
           }
           req = urllib.request.Request(
-              os.environ['API_URL'].rstrip('/') + '/scan/pr',
+              api + '/scan/pr',
               data=json.dumps(body).encode(),
               headers={'Content-Type': 'application/json', 'X-Api-Key': os.environ.get('API_KEY', '')})
           try:
@@ -49,7 +57,12 @@ jobs:
               f"## SecureShip SAST: {'PASSED' if res['passed'] else 'FAILED'}",
               f"Project: {res['projectId']}",
               f"HIGH {s['high']} | MEDIUM {s['medium']} | LOW {s['low']} across {s['files']} file(s)",
-              f"Report saved to S3: `{res['reportKey']}`",
+              f"New: {res['newCount']} | Fixed: {res['fixedCount']}",
+              f"Report: {api}/dashboard#{res['scanId']}",
+          ]
+          if res.get('ignoredFiles'):
+              lines.append(f"Ignored: {', '.join(res['ignoredFiles'])}")
+          lines += [
               '',
               '| Severity | File | Line | Issue |',
               '|---|---|---|---|',
