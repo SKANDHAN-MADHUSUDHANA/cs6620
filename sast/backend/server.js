@@ -171,7 +171,7 @@ app.get('/vulnerabilities', (req, res) => {
         id: 'INSECURE_FUNCTION',
         name: 'Insecure Function Usage',
         severity: 'HIGH',
-        description: 'Detects usage of dangerous functions like eval() and exec()'
+        description: 'Detects usage of dangerous functions like eval and exec'
       },
       {
         id: 'INSECURE_RANDOM',
