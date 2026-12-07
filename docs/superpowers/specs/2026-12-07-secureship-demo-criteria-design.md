@@ -66,6 +66,7 @@ This work adds the nine pieces behind those items. They have to hold up in a liv
 
 - **Action:** reads the base branch's copy with `git show origin/${{ github.base_ref }}:.secureshipignore 2>/dev/null`. An empty or missing file means an empty list. It sends the list's lines in the request body as `ignore: [..]`. It never reads the PR's own copy.
 - **`pr-scan.js`:** parses `ignore`. It trims each line and drops blank lines and lines starting with `#`. A file is skipped if its `filename` equals a line exactly, or starts with a line that ends in `/` (a directory prefix).
+- **Deleted files:** the Action also collects `git diff --name-only --diff-filter=D origin/<base>...HEAD` and sends it as `deletedFiles: [..]`. `pr-scan.js` counts each deleted file (minus ignored ones) as scanned this time with zero findings. Its old findings therefore show as fixed and leave the baseline. Otherwise `--diff-filter=AM` would never send them and they would stay in the baseline forever. A PR that only deletes files still calls the API, and passes.
 - Skipped files are not scanned and don't count as "scanned this time" for the diff. The response and the S3 report list them in `ignoredFiles`.
 - If every file is ignored, the scan passes with zero findings. It still writes a row and a report.
 - **New `.secureshipignore` at the repo root:**
@@ -76,7 +77,8 @@ This work adds the nine pieces behind those items. They have to hold up in a liv
   pentest/backend/test-target.js
   ```
 - **Reword `sast/backend/server.js:174`** to `'Detects usage of dangerous functions like eval and exec'` (no `()`). That clears the 2 HIGH false positives without ignoring a real source file. Checked: with this list and this rewording, every other tracked `.js` file has 0 HIGH findings.
-- **New `.github/CODEOWNERS`:** lists `/.github/` and `/.secureshipignore`, both owned by the two team members' GitHub logins. Turn on "Require review from Code Owners" in branch protection for `main`.
+- **New `.github/CODEOWNERS`:** lists `/.github/` and `/.secureshipignore`, owned by both team members' GitHub logins. Turn on "Require review from Code Owners" in branch protection for `main`.
+- A PR author can't approve their own PR, so **the other teammate approves** any PR that touches these paths. That matches "we review each other's work" from the progress report. Admin bypass is not used, because it would make the control meaningless. This includes the PR that lands this work, since it touches `.github/`.
 - Whole-file ignore of `sast/backend/scanner.js` is accepted. Its rule regexes trip every rule, so changes to it are reviewed by people, not by the gate.
 - This is the first PR that adds `.secureshipignore`, and the base branch doesn't have the file yet, so that PR's own gate run won't ignore anything. Expected: merge it once, or push the ignore file to `main` first.
 
@@ -88,7 +90,7 @@ This work adds the nine pieces behind those items. They have to hold up in a liv
   - Returns 400 unless `scanId` matches the uuid format.
   - Reads `reports/<req.projectId>/<scanId>.json` from S3, so the key's project bounds the lookup.
   - Returns the JSON, or 404 when the object doesn't exist.
-- **`GET /scans`** (API key required): one Query on `PK=PROJECT#<req.projectId>`, `begins_with(SK, 'SCAN#')`, `ScanIndexForward: false`, `Limit: 50`. A `ProjectionExpression` returns only the columns the table shows: `SK, scanId, #type, #status, passed, high, newCount, fixedCount, queuedAt, finishedAt, repo, pr, targetId, rejectReason`. `type` and `status` are reserved words, hence the `#` names. The full new and fixed lists come from `/report`, which keeps every row small and well under DynamoDB's 1 MB per Query.
+- **`GET /scans`** (API key required): one Query on `PK=PROJECT#<req.projectId>`, `begins_with(SK, 'SCAN#')`, `ScanIndexForward: false`, `Limit: 50`. A `ProjectionExpression` returns only the columns the table shows: `SK, scanId, type, status, passed, high, newCount, fixedCount, queuedAt, finishedAt, repo, pr, targetId, rejectReason`. **Every** name is aliased through `ExpressionAttributeNames` (`#sk`, `#type`, `#status`, `#repo` and so on). DynamoDB's reserved-word list is long, and aliasing every name avoids a surprise `ValidationException`. Build the alias map from the list of names in code. The full new and fixed lists come from `/report`, which keeps every row small and well under DynamoDB's 1 MB per Query.
 - **Auth:** `requireApiKey` is extended to cover `/scans` and `/report`. `/dashboard` itself is public, because it's a static page that holds no data.
 - **API URL:** the workflow reads it from the repository variable `vars.SECURESHIP_API_URL` instead of `secrets.SECURESHIP_API_URL`. A secret would be masked as `***` and break the link. The URL is the public HTTPS front door, so it isn't secret. Only `SECURESHIP_API_KEY` stays a secret. Owner action: create the variable and delete the old secret.
 - **Action summary:** adds `Report: ${API_URL}/dashboard#${scanId}` and a line `New: N | Fixed: M`. The `reportKey` line is removed.
@@ -119,6 +121,7 @@ This work adds the nine pieces behind those items. They have to hold up in a liv
 - When the scan finishes, the pointer gets this scan's full fingerprint list:
   - SAST replaces the entries for the files it scanned and keeps the rest. Otherwise a later push that touches other files would lose them.
   - Pentest replaces the entries for tests that ended PASS, FAIL or WARNING and keeps the entries for `ERROR` tests.
+- The pointer row's `lastFingerprints` is capped at 1,000 entries, keeping the most recent, to stay well under DynamoDB's 400 KB item limit.
 - The diff is a small pure function (current findings, baseline, scope) → `{ newFindings, fixedFindings, nextBaseline }`, with no AWS calls, so it can be tested on its own.
 
 **Stored on the scan row.** `newFindings` and `fixedFindings` (each capped at 100 entries) plus `newCount`, `fixedCount` and `newHigh`. The full lists also go in the S3 report.
@@ -151,7 +154,9 @@ This work adds the nine pieces behind those items. They have to hold up in a liv
 
 ### 6. ALB alarms (`infra/platform-stack.yaml`)
 
-- **New parameter:** `AlertsTopicArn` (String), the pentest-stack `TopicArn` output.
+- **New parameter:** `AlertsTopicArn` (String, default `""`), the pentest-stack `TopicArn` output.
+- **Condition `HasAlertsTopic`:** `!Not [!Equals [!Ref AlertsTopicArn, ""]]`. Both alarms are created only when it's true, so the platform stack still deploys while the on-demand pentest stack is down.
+- The topic name is fixed (`secureship-alerts`), so its ARN stays the same each time the pentest stack is recreated. Alarms created earlier keep working without a platform-stack update. The ARN is `arn:aws:sns:<region>:<account>:secureship-alerts`.
 - **`Alb5xxAlarm`:**
   - `AWS/ApplicationELB` `HTTPCode_ELB_5XX_Count`, dimension `LoadBalancer = !GetAtt Alb.LoadBalancerFullName`
   - `Sum`, period 60, 1 evaluation, threshold 0, `GreaterThanThreshold`
@@ -172,7 +177,7 @@ Bash and the AWS CLI, like `create-api-key.sh`. Configured by env vars `TABLE`, 
 2. **Write a QUEUED scan row:** `SCAN#<now>#<uuid>` with `type PENTEST`, `openFlag OPEN` and `queuedAt`, the same shape the scheduler writes. Then send `{projectId, targetId: 'dlq-test', scanSk}` to the jobs queue.
 3. **Poll the scan row** every 30 s, for up to 20 minutes, until its status is FAILED. Expect about 15 minutes. Print elapsed time and status changes.
 4. **Show the evidence:**
-   - **3 attempts:** `aws logs filter-log-events` on `/ecs/secureship-pentest` for the scanSk shows 3 "Job failed" lines. Small worker change: the failure log line includes `job.scanSk`.
+   - **3 attempts:** `aws logs filter-log-events` on `/ecs/secureship-pentest` with `--filter-pattern "\"$SCAN_SK\""` shows 3 "Job failed" lines. The scanSk contains `#` and `:`, so it has to be quoted as an exact phrase. Small worker change: the failure log line includes `job.scanSk`.
    - **DLQ:** the DLQ Lambda log shows `Marked FAILED: <scanSk>`.
    - **Final state:** the scan row has `status FAILED`, `failedAt`, and no `openFlag`.
    - **Nothing lost:** PASS means this scanSk is FAILED and the DLQ Lambda logged `Marked FAILED` for it. The two queue depths (`ApproximateNumberOfMessages` and `ApproximateNumberOfMessagesNotVisible`) are printed for information only, because an hourly scheduler job can legitimately be in flight at the time.
@@ -197,7 +202,8 @@ Same style and env vars, plus `TARGET_ID` (default the demo target's id).
   - Network error or timeout: throw, so SQS retries. Repeated failure ends in the DLQ and FAILED. My call: it's transient, unlike a mismatch.
   - The fetched content and the token never go into logs.
 - **`test-target.js`:** `GET /.well-known/secureship.txt` returns `process.env.SECURESHIP_TOKEN` as `text/plain`, or 404 when it's unset. The token is not hardcoded.
-- **`pentest-stack.yaml`:** new `DemoTargetToken` parameter (`NoEcho: true`), passed as `SECURESHIP_TOKEN` to the `demo-target` container.
+- The verify token isn't a secret by design, because the target serves it publicly. It must still never appear in the repo.
+- **`pentest-stack.yaml`:** new `DemoTargetToken` parameter (`NoEcho: true`; optional, kept to avoid printing it in console output), passed as `SECURESHIP_TOKEN` to the `demo-target` container.
 - **`scripts/register-target.sh <project> <targetId> <url>`:** generates a token and writes the target row with `update-item`, setting only `url`, `verified: true` and `verifyToken`. It prints the token once, to pass as `DemoTargetToken`. Re-running it rotates the token without wiping `lastFingerprints` or `lastScanSK`. A `put-item` would replace the whole row, and the next scan would then email every HIGH as new.
 - **Rotation order:** run the script, then update the pentest stack with the new `DemoTargetToken`. Scans in between are REJECTED with `token mismatch`, which is the intended behavior.
 
@@ -215,18 +221,29 @@ Use Node's built-in runner (`node --test`), so no new dependency. One file per s
 
 This needs the ignore parser and the diff exported as pure functions. Add `"test": "node --test"` to both `package.json` files.
 
+**The test files are scanned by the gate, and are not ignored.** Fixtures must not match any scanner rule:
+
+- Build findings as plain objects (`{ id: 'SQL_INJECTION', file: 'a.js', description: 'x' }`). Don't feed real vulnerable code through the scanner.
+- Where real code text is needed, build it by concatenation (`'pass' + 'word = ...'`), so no literal secret, `eval(` or similar appears in the file.
+- Done means: after all new code is written, re-run the self-scan over every tracked `.js` file that isn't ignored. It must show 0 HIGH. Run it again before the demo; the earlier check (§1) only covered the old code.
+
 ### 11. Deploy order
 
 - The pentest stack goes first. Its `TopicArn` output is passed to the platform stack as `AlertsTopicArn`, and `DemoTargetToken` comes from `register-target.sh`.
 - Then the platform stack.
 - The first PR that adds `.secureshipignore` runs without it (see §1), so land it on `main` first.
 
-### 12. Projects and keys (decided)
+### 12. Before recording the demo
+
+- After deploy, existing target rows have no `lastFingerprints` yet, so the first pentest scan emails every HIGH once. Run one scan before recording. The recorded hourly scan then shows "no new findings, no email". To show demo item 04 (a new HIGH emails), use a fresh target or reset the target's `lastFingerprints`.
+- Re-run the self-scan (§10).
+
+### 13. Projects and keys (decided)
 
 - Everything runs in project `demo`: the GitHub Action key (re-issue it with `create-api-key.sh demo` if it belongs to another project), the scheduler's `ScanProjectId`, the drain test and the DLQ test. SAST and pentest therefore share one dashboard table, and the tests' 21 rows are visible evidence.
 - `measure.py` uses a separate key made with `create-api-key.sh metrics`, so its 100 latency scans don't push real scans off the 50-row page.
 
-### 13. `scripts/measure.py`
+### 14. `scripts/measure.py`
 
 Sends `X-Api-Key` from the `SECURESHIP_API_KEY` env var on every call (set it to the `metrics` key), and exits with a clear message when the variable is unset.
 
@@ -237,3 +254,4 @@ Sends `X-Api-Key` from the `SECURESHIP_API_KEY` env var on every call (set it to
 - Exact log wording, the script output format, and poll intervals within the bounds above.
 - Whether `/scans` trims attributes for the page.
 - README updates describing the new routes, scripts and deploy parameters.
+- Optional: `app.use(cors())` in `server.js` is wide open. It's harmless, because every data route needs the key and the dashboard is same-origin. Tightening or removing it is the builder's call, and not required.
