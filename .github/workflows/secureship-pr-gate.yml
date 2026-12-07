@@ -14,8 +14,9 @@ jobs:
 
       - name: Collect changed JavaScript files
         run: |
-          git diff --name-only --diff-filter=AM origin/${{ github.base_ref }}...HEAD -- '*.js' '*.mjs' '*.cjs' '*.ts' > changed.txt || true
-          git diff --name-only --diff-filter=D origin/${{ github.base_ref }}...HEAD -- '*.js' '*.mjs' '*.cjs' '*.ts' > deleted.txt || true
+          git diff --name-only --no-renames --diff-filter=AM origin/${{ github.base_ref }}...HEAD -- '*.js' '*.mjs' '*.cjs' '*.ts' > changed.txt || true
+          git diff --name-only --no-renames --diff-filter=D origin/${{ github.base_ref }}...HEAD -- '*.js' '*.mjs' '*.cjs' '*.ts' > deleted.txt || true
+          # --no-renames: a renamed file shows as delete + add, so it is scanned (and its old path counts as fixed)
           # The ignore list always comes from the base branch, so a PR cannot ignore its own files
           git show origin/${{ github.base_ref }}:.secureshipignore > ignore.txt 2>/dev/null || true
           echo "Changed files:"; cat changed.txt
