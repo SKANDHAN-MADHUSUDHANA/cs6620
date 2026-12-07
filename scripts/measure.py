@@ -1,7 +1,10 @@
 """SecureShip metrics: API latency and SAST detection.
-Usage: python3 scripts/measure.py <API URL>
+Usage: SECURESHIP_API_KEY=<metrics project key> python3 scripts/measure.py <API URL>
+Use a key for the separate "metrics" project (scripts/create-api-key.sh metrics), so the
+100 latency scans do not push real scans off the demo dashboard.
 """
 import json
+import os
 import statistics
 import sys
 import time
@@ -9,6 +12,9 @@ import urllib.request
 from collections import Counter
 
 API = sys.argv[1].rstrip("/")
+KEY = os.environ.get("SECURESHIP_API_KEY")
+if not KEY:
+    sys.exit("Set SECURESHIP_API_KEY (use the 'metrics' project key)")
 CALLS = 100
 TEST_FILE = "sast/backend/test-vulnerable.js"
 
@@ -17,7 +23,7 @@ def post(path, body):
     req = urllib.request.Request(
         API + path,
         data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "X-Api-Key": KEY},
     )
     start = time.perf_counter()
     with urllib.request.urlopen(req, timeout=30) as resp:
@@ -37,7 +43,6 @@ code = open(TEST_FILE).read()
 times = []
 for i in range(CALLS):
     ms, _ = post("/scan/pr", {
-        "projectId": "metrics",
         "repo": "latency-test",
         "files": [{"filename": "test-vulnerable.js", "code": code}],
     })
