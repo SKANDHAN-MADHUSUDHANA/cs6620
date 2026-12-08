@@ -44,14 +44,16 @@ done
 FAILED=0
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; FAILED=1; }
+# filter-log-events applies --query to each page, so --output text prints one count per page ("3\n0"): add them up
+count() { awk '{ for (i = 1; i <= NF; i++) n += $i } END { print n + 0 }'; }
 [ "$STATUS" = FAILED ] && pass "scan marked FAILED" || fail "scan marked FAILED (status is $STATUS)"
 [ "$(attr failedAt)" != None ] && [ "$(attr openFlag)" = None ] \
   && pass "failedAt set, openFlag removed" || fail "failedAt set, openFlag removed"
 ATTEMPTS=$(aws logs filter-log-events --log-group-name "$WORKER_LOGS" --start-time "$START_MS" \
-  --filter-pattern "\"$SCAN_SK\"" --query 'length(events[?contains(message, `Job failed`)])' --output text)
+  --filter-pattern "\"$SCAN_SK\"" --query 'length(events[?contains(message, `Job failed`)])' --output text | count)
 [ "$ATTEMPTS" = 3 ] && pass "worker tried 3 times" || fail "worker tried 3 times (saw $ATTEMPTS)"
 MARKED=$(aws logs filter-log-events --log-group-name "$DLQ_LOGS" --start-time "$START_MS" \
-  --filter-pattern "\"Marked FAILED: $SCAN_SK\"" --query 'length(events)' --output text)
+  --filter-pattern "\"Marked FAILED: $SCAN_SK\"" --query 'length(events)' --output text | count)
 [ "$MARKED" -ge 1 ] && pass "job reached the DLQ and the DLQ Lambda marked it" || fail "DLQ Lambda log line not found"
 for Q in "$QUEUE_URL" "$DLQ_URL"; do
   echo "info  $(basename "$Q"): $(aws sqs get-queue-attributes --queue-url "$Q" \
