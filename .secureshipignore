@@ -1,0 +1,4 @@
+# Deliberately vulnerable fixtures and the scanner's own rule patterns
+sast/backend/test-vulnerable.js
+sast/backend/scanner.js
+pentest/backend/test-target.js
