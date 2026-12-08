@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SecureShip dashboard</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 1000px; padding: 0 1rem; color: #1a1a1a; }
+  h1 { font-size: 1.4rem; margin: 0 0 1rem; }
+  h2 { font-size: 1.1rem; margin: 1.5rem 0 .5rem; }
+  form, .bar { display: flex; gap: .5rem; align-items: center; margin-bottom: 1rem; }
+  input { flex: 1; padding: .4rem; font: inherit; }
+  button { padding: .4rem .8rem; font: inherit; cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: .35rem .6rem; border-bottom: 1px solid #ddd; }
+  th { background: #f4f4f4; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .PASSED { color: #1a7f37; font-weight: 600; }
+  .FAILED { color: #c8102e; font-weight: 600; }
+  .msg { color: #c8102e; }
+  ul { padding-left: 1.2rem; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<h1>SecureShip</h1>
+
+<form id="login">
+  <input id="key" type="password" placeholder="Paste your project API key" autocomplete="off" required>
+  <button type="submit">Load</button>
+</form>
+<p id="msg" class="msg" hidden></p>
+
+<div id="main" hidden>
+  <div class="bar"><button id="forget" type="button">Forget key</button></div>
+  <table>
+    <thead><tr><th>Time</th><th>Type</th><th>Result</th><th>HIGH</th><th>New</th><th>Fixed</th><th>Report</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <section id="report" hidden></section>
+</div>
+
+<script type="module">
+import { rowCells, findingLine, reportFindings } from '/dashboard-format.js';
+
+// The key lives only in this tab's sessionStorage and only travels in the X-Api-Key header
+const STORE = 'secureshipKey';
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = String(text);
+  if (cls) e.className = cls;
+  return e;
+};
+
+const showMessage = (text) => { $('msg').textContent = text; $('msg').hidden = !text; };
+
+const showLogin = (text) => {
+  sessionStorage.removeItem(STORE);
+  $('main').hidden = true;
+  $('login').hidden = false;
+  showMessage(text || '');
+};
+
+const api = async (path) => {
+  const res = await fetch(path, { headers: { 'X-Api-Key': sessionStorage.getItem(STORE) } });
+  if (res.status === 401) { showLogin('Key rejected'); return null; }
+  if (!res.ok) { showMessage(`Request failed (${res.status})`); return null; }
+  return res.json();
+};
+
+const list = (title, items) => {
+  const box = el('div');
+  box.append(el('h2', `${title} (${items.length})`));
+  const ul = el('ul');
+  for (const line of items) ul.append(el('li', line));
+  if (items.length === 0) ul.append(el('li', 'None'));
+  box.append(ul);
+  return box;
+};
+
+const openReport = async (scanId) => {
+  const report = await api(`/report/${encodeURIComponent(scanId)}`);
+  if (!report) return;
+  const box = $('report');
+  box.replaceChildren();
+  box.append(el('h2', `Report ${scanId}`));
+  const s = report.summary;
+  if (s) box.append(el('p', `HIGH ${s.high} · MEDIUM ${s.medium} · LOW ${s.low} across ${s.files} file(s)`));
+  if (report.url) box.append(el('p', `Target: ${report.url}`));
+  box.append(list('New', (report.newFindings || []).map(findingLine)));
+  box.append(list('Fixed', (report.fixedFindings || []).map(findingLine)));
+  box.append(list('All findings', reportFindings(report)));
+  box.hidden = false;
+  box.scrollIntoView({ behavior: 'smooth' });
+};
+
+const load = async () => {
+  const data = await api('/scans');
+  if (!data) return;
+  $('login').hidden = true;
+  showMessage('');
+  $('main').hidden = false;
+  const tbody = $('rows');
+  tbody.replaceChildren();
+  if (data.scans.length === 0) {
+    const td = el('td', 'No scans yet');
+    td.colSpan = 7;
+    const tr = el('tr'); tr.append(td); tbody.append(tr);
+  }
+  for (const row of data.scans) {
+    const c = rowCells(row);
+    const tr = el('tr');
+    const time = Number.isNaN(Date.parse(c.time)) ? c.time : new Date(c.time).toLocaleString();
+    tr.append(el('td', time), el('td', c.type), el('td', c.result, c.result),
+      el('td', c.high, 'num'), el('td', c.newCount, 'num'), el('td', c.fixedCount, 'num'));
+    const cell = el('td');
+    if (c.scanId) {
+      const a = el('a', 'view');
+      a.href = `#${c.scanId}`;           // the hashchange handler opens it
+      cell.append(a);
+    }
+    tr.append(cell);
+    tbody.append(tr);
+  }
+  if (location.hash.length > 1) openReport(location.hash.slice(1));
+};
+
+$('login').addEventListener('submit', (e) => {
+  e.preventDefault();
+  sessionStorage.setItem(STORE, $('key').value.trim());
+  $('key').value = '';
+  load();
+});
+$('forget').addEventListener('click', () => showLogin(''));
+window.addEventListener('hashchange', () => {
+  if (sessionStorage.getItem(STORE) && location.hash.length > 1) openReport(location.hash.slice(1));
+});
+
+if (sessionStorage.getItem(STORE)) load();
+</script>
+</body>
+</html>

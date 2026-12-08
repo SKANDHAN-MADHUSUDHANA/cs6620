@@ -211,21 +211,21 @@ Same style and env vars, plus `TARGET_ID` (default the demo target's id).
 
 Use Node's built-in runner (`node --test`), so no new dependency. One file per service:
 
-- **`sast/backend/pr-scan.test.js`:**
+- **`sast/backend/findings.test.js`** (pure helpers in `findings.js`) and **`dashboard-format.test.js`** (row formatting in `public/dashboard-format.js`):
   - ignore matching: exact path, directory prefix, comments and blank lines
   - the diff: first scan is all new; a removed finding is fixed only if its file was scanned; findings in unscanned files are kept in the next baseline
   - the line number has no effect on the fingerprint
-- **`pentest/backend/worker.test.js`:**
+- **`pentest/backend/findings.test.js`** (pure helpers in `findings.js`):
   - the diff with an `ERROR` test, so nothing from that test is fixed and its baseline is kept
   - the new-HIGH alert decision
 
-This needs the ignore parser and the diff exported as pure functions. Add `"test": "node --test"` to both `package.json` files.
+This needs the ignore parser and the diff exported as pure functions. Add `"test": "node --test *.test.js"` to both `package.json` files. The bare default pattern also matches `test-*.js`, which would run the fixtures.
 
 **The test files are scanned by the gate, and are not ignored.** Fixtures must not match any scanner rule:
 
 - Build findings as plain objects (`{ id: 'SQL_INJECTION', file: 'a.js', description: 'x' }`). Don't feed real vulnerable code through the scanner.
 - Where real code text is needed, build it by concatenation (`'pass' + 'word = ...'`), so no literal secret, `eval(` or similar appears in the file.
-- Done means: after all new code is written, re-run the self-scan over every tracked `.js` file that isn't ignored. It must show 0 HIGH. Run it again before the demo; the earlier check (§1) only covered the old code.
+- Done means: after all new code is written, re-run the self-scan (`node sast/backend/self-scan.js`) over every tracked `.js` file that isn't ignored. It must show 0 HIGH. Run it again before the demo; the earlier check (§1) only covered the old code.
 
 ### 11. Deploy order
 
@@ -252,6 +252,5 @@ Sends `X-Api-Key` from the `SECURESHIP_API_KEY` env var on every call (set it to
 - How the code is split into helpers (for example, a shared fingerprint/diff function inside each service; the two images don't share code, so duplicating about 20 lines is fine).
 - Dashboard styling, as long as it's plain and readable.
 - Exact log wording, the script output format, and poll intervals within the bounds above.
-- Whether `/scans` trims attributes for the page.
 - README updates describing the new routes, scripts and deploy parameters.
 - Optional: `app.use(cors())` in `server.js` is wide open. It's harmless, because every data route needs the key and the dashboard is same-origin. Tightening or removing it is the builder's call, and not required.
