@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import { scanCode, scanFile, scanDirectory } from './scanner.js';
 import { registerPrScan } from './pr-scan.js';
+import { fileURLToPath } from 'url';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -11,6 +12,11 @@ app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 app.use(['/scan/file', '/scan/directory'], (req, res) => res.status(403).json({ error: 'Disabled in cloud deployment' }));
 registerPrScan(app);
+
+// Dashboard: a static page with no data in it; the data routes it calls need the API key
+const publicFile = (name) => fileURLToPath(new URL(`./public/${name}`, import.meta.url));
+app.get('/dashboard', (req, res) => res.sendFile(publicFile('dashboard.html')));
+app.get('/dashboard-format.js', (req, res) => res.sendFile(publicFile('dashboard-format.js')));
 
 // Health check endpoint
 app.get('/health', (req, res) => {
@@ -171,7 +177,7 @@ app.get('/vulnerabilities', (req, res) => {
         id: 'INSECURE_FUNCTION',
         name: 'Insecure Function Usage',
         severity: 'HIGH',
-        description: 'Detects usage of dangerous functions like eval() and exec()'
+        description: 'Detects usage of dangerous functions like eval and exec'
       },
       {
         id: 'INSECURE_RANDOM',

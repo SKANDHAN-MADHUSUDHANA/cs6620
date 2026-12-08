@@ -14,6 +14,12 @@ Parameters:
   ImageTag:
     Type: String
     Default: latest
+  AlertsTopicArn:
+    Type: String
+    Default: ""                             # pentest stack's TopicArn; alarms are skipped while it is empty
+
+Conditions:
+  HasAlertsTopic: !Not [!Equals [!Ref AlertsTopicArn, ""]]
 
 Resources:
 
@@ -174,6 +180,48 @@ Resources:
         Fn::Sub: "${ProjectName}-ApiId"
       RouteKey: "ANY /{proxy+}"
       Target: !Sub "integrations/${Integration}"
+
+  # ---------- Alarms: email the team when the front door breaks ----------
+  # The topic name is fixed (secureship-alerts), so its ARN survives the pentest stack being recreated.
+  Alb5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlertsTopic
+    Properties:
+      AlarmName: !Sub "${ProjectName}-alb-5xx"
+      AlarmDescription: The ALB itself returned 5xx (for example, no healthy task behind it)
+      Namespace: AWS/ApplicationELB
+      MetricName: HTTPCode_ELB_5XX_Count
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !GetAtt Alb.LoadBalancerFullName
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching        # the metric is absent while there are no errors
+      AlarmActions: [!Ref AlertsTopicArn]
+
+  UnhealthyTargetsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlertsTopic
+    Properties:
+      AlarmName: !Sub "${ProjectName}-unhealthy-targets"
+      AlarmDescription: A platform task is failing its /health check
+      Namespace: AWS/ApplicationELB
+      MetricName: UnHealthyHostCount
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !GetAtt Alb.LoadBalancerFullName
+        - Name: TargetGroup
+          Value: !GetAtt TargetGroup.TargetGroupFullName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopicArn]
 
 Outputs:
   ClusterName:
